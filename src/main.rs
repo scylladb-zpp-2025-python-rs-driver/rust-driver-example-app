@@ -1,10 +1,18 @@
-mod service;
+mod errors;
+mod handlers;
 mod models;
+mod service;
 
 use anyhow::Result;
+use axum::{Router, routing::post};
+use handlers::{
+    insert_handler,
+    //read_chunks_handler, read_paged_handler, metadata_handler};
+};
 use scylla::client::session::Session;
 use scylla::client::session_builder::SessionBuilder;
-use crate::models::CatBreed;
+use std::sync::Arc;
+use crate::handlers::insert_batch_handler;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -26,6 +34,17 @@ async fn main() -> Result<()> {
         .await?;
 
     let service = service::Service::new(session).await?;
+
+    let service = Arc::new(service);
+
+    // Create router with shared state
+    let app = Router::new()
+        .route("/insert_batch", post(insert_batch_handler))
+        .route("/insert", post(insert_handler))
+        .with_state(service);
+
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
+    axum::serve(listener, app).await.unwrap();
 
     Ok(())
 }
