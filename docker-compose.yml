@@ -35,6 +35,8 @@ services:
     networks:
       public:
         ipv4_address: 172.42.0.3
+    ports:
+      - "9043:9042"
     command: |
       --rpc-address 172.42.0.3
       --listen-address 172.42.0.3
@@ -57,6 +59,8 @@ services:
     networks:
       public:
         ipv4_address: 172.42.0.4
+    ports:
+      - "9044:9042"
     command: |
       --rpc-address 172.42.0.4
       --listen-address 172.42.0.4
