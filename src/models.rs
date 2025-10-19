@@ -13,7 +13,7 @@ pub struct CatBreed {
     pub size: i32,
 }
 
-#[derive(Debug, Deserialize, SerializeRow)]
+#[derive(Debug, Deserialize, Serialize, SerializeRow)]
 pub struct CatBreedDto {
     pub name: String,
     pub size: i32,

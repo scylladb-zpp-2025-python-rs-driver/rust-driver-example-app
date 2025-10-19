@@ -5,12 +5,7 @@ mod service;
 
 use anyhow::Result;
 use axum::{Router, routing::post, routing::get};
-use handlers::{
-    insert_handler,
-    //read_chunks_handler, read_paged_handler, metadata_handler};
-};
-use axum::{Router, routing::post};
-use handlers::{insert_batch_handler, insert_handler};
+use handlers::{insert_batch_handler, insert_handler, select_all_handler};
 use scylla::client::execution_profile::ExecutionProfile;
 use scylla::client::session::Session;
 use scylla::client::session_builder::SessionBuilder;
@@ -19,7 +14,6 @@ use scylla::policies::retry::DefaultRetryPolicy;
 use scylla::statement::Consistency;
 use std::sync::Arc;
 use std::time::Duration;
-use crate::handlers::{insert_batch_handler, select_all_handler};
 
 #[tokio::main]
 async fn main() -> Result<()> {
