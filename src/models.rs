@@ -1,6 +1,5 @@
 use scylla::{DeserializeRow, SerializeRow};
 use serde::{Deserialize, Serialize};
-use std::fmt::Display;
 use uuid::Uuid;
 
 //Later here should be some model with custom serialization/deserialization

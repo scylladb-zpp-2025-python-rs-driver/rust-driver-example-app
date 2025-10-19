@@ -1,15 +1,18 @@
 use crate::models::{CatBreed, CatBreedDto, QueryOptions};
-use anyhow::Result;
+use anyhow::{Ok, Result};
+use futures::StreamExt;
 use scylla::client::session::Session;
 use scylla::observability::history::{HistoryCollector, StructuredHistory};
 use scylla::policies::load_balancing::NodeIdentifier::NodeAddress;
+
 use scylla::policies::load_balancing::{LoadBalancingPolicy, SingleTargetLoadBalancingPolicy};
+use scylla::response::PagingState;
+use scylla::statement::Statement;
 use scylla::statement::batch::Batch;
 use scylla::statement::prepared::PreparedStatement;
 use std::net::SocketAddr;
+use std::ops::ControlFlow;
 use std::sync::Arc;
-use futures::StreamExt;
-use uuid::Uuid;
 // For now we are using anyhow result but in future we should do custom errors, for the users
 
 // I think each of us can make statement for their endpoint prepared and add it to fields
@@ -17,6 +20,7 @@ use uuid::Uuid;
 pub struct Service {
     session: Session,
     prepared_insert: PreparedStatement,
+    prepared_read: PreparedStatement,
     history_collector: Arc<HistoryCollector>,
 }
 impl Service {
@@ -31,9 +35,16 @@ impl Service {
 
         prepared_insert.set_history_listener(history_collector.clone());
 
+        let mut prepared_read = session
+            .prepare(Statement::new("SELECT * FROM cat_ks.cat_breed").with_page_size(3))
+            .await?;
+
+        prepared_read.set_history_listener(history_collector.clone());
+
         Ok(Service {
             session,
             prepared_insert,
+            prepared_read,
             history_collector,
         })
     }
@@ -93,9 +104,57 @@ impl Service {
         Ok(())
     }
 
+    pub async fn read_page(&self, page: usize) -> Result<String> {
+        let mut paging_state = PagingState::start();
+
+        let mut page_idx = 0;
+
+        let mut breeds = Vec::new();
+        loop {
+            page_idx += 1;
+            let (res, paging_state_response) = self
+                .session
+                .execute_single_page(&self.prepared_read, &[], paging_state)
+                .await?;
+
+            match paging_state_response.into_paging_control_flow() {
+                ControlFlow::Break(()) => break,
+                ControlFlow::Continue(new_paging_state) => {
+                    paging_state = new_paging_state;
+                }
+            }
+            if page_idx == page {
+                for row in res.into_rows_result()?.rows::<CatBreed>()? {
+                    let breed = row?;
+                    breeds.push(breed);
+                }
+            }
+        }
+        if breeds.is_empty() {
+            return Err(anyhow::Error::msg("Page not found"));
+        }
+        let mut result = String::new();
+        result.push_str(format!("Page: {}\n", page).as_str());
+
+        let mut total = 0;
+        for breed in breeds {
+            result.push_str(
+                format!(
+                    "id : '{}', name: '{}', size: '{}'\n",
+                    breed.id, breed.name, breed.size
+                )
+                .as_str(),
+            );
+            total += breed.size;
+        }
+
+        result.push_str(format!("All these cats together weigh: {}!!!\n", total).as_str());
+        Ok(result)
+    }
 
     pub async fn select_all(&self, options: QueryOptions) -> Result<Vec<CatBreedDto>> {
-        let mut prepared: PreparedStatement = self.session
+        let mut prepared: PreparedStatement = self
+            .session
             // Table name hardcoded for now.
             .prepare("SELECT * FROM cat_ks.cat_breed")
             .await?;
@@ -103,21 +162,22 @@ impl Service {
         self.handle_debug_option(&options.debug, &self.history_collector);
         prepared.set_load_balancing_policy(self.handle_node_option(options.node));
 
-        let mut rows_stream = self.session
+        let mut rows_stream = self
+            .session
             .execute_iter(prepared, &[])
             .await?
             .rows_stream::<CatBreed>()?;
 
-        let mut result : Vec<CatBreedDto> = Vec::new();
+        let mut result: Vec<CatBreedDto> = Vec::new();
         while let Some(next_row_res) = rows_stream.next().await {
             let c: CatBreed = next_row_res?;
             let name = c.name;
             let size = c.size;
-            result.push(CatBreedDto{name, size});
+            result.push(CatBreedDto { name, size });
         }
 
         Ok(result)
     }
 
-    //Here should be implementation of 2 remaining endpoints.
+    // Here should be implementation of 1 remaining endpoint.
 }
