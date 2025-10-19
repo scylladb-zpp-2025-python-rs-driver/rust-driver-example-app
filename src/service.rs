@@ -51,18 +51,12 @@ impl Service {
     // take a look at this.
     fn handle_node_option(&self, node: Option<String>) -> Option<Arc<dyn LoadBalancingPolicy>> {
         node.and_then(|node_str| node_str.parse::<SocketAddr>().ok())
-            .and_then(|addr| {
-                Some(SingleTargetLoadBalancingPolicy::new(
-                    NodeAddress(addr),
-                    None,
-                ))
-            })
+            .map(|addr| SingleTargetLoadBalancingPolicy::new(NodeAddress(addr), None))
     }
 
     pub async fn insert(&self, cat_breed: CatBreedDto, options: QueryOptions) -> Result<()> {
         let mut ps = self.prepared_insert.clone();
         self.handle_debug_option(&options.debug, &self.history_collector);
-
         // If user gives a node parameter set load balancing policy for this query, if not
         // use session default policy. Here if handle_node_option returns None it clears policies
         // set earlier, but it is not a problem for our program as we use only session default policies
