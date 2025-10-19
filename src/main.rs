@@ -4,6 +4,11 @@ mod models;
 mod service;
 
 use anyhow::Result;
+use axum::{Router, routing::post, routing::get};
+use handlers::{
+    insert_handler,
+    //read_chunks_handler, read_paged_handler, metadata_handler};
+};
 use axum::{Router, routing::post};
 use handlers::{insert_batch_handler, insert_handler};
 use scylla::client::execution_profile::ExecutionProfile;
@@ -14,6 +19,7 @@ use scylla::policies::retry::DefaultRetryPolicy;
 use scylla::statement::Consistency;
 use std::sync::Arc;
 use std::time::Duration;
+use crate::handlers::{insert_batch_handler, select_all_handler};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -52,6 +58,7 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/insert_batch", post(insert_batch_handler))
         .route("/insert", post(insert_handler))
+        .route("/select_all", get(select_all_handler))
         .with_state(service);
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();

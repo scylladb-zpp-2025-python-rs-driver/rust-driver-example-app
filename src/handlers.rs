@@ -27,3 +27,15 @@ pub async fn insert_handler(
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }
+
+
+pub async fn select_all_handler(
+    State(service): State<Arc<Service>>,
+    Query(options): Query<QueryOptions>,
+) -> impl IntoResponse {
+
+    match service.select_all(options).await {
+        Ok(result) => (StatusCode::OK, Json(result)).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}

@@ -91,5 +91,26 @@ impl Service {
         Ok(())
     }
 
-    //Here should be implementation of our 4 enpoints that are listed in docs
+
+    pub async fn select_all(&self, options: QueryOptions) -> Result<Vec<CreateCatBreedDto>> {
+        let mut prepared: PreparedStatement = self.session
+            // Table name hardcoded for now.
+            .prepare("SELECT * FROM cat_ks.cat_breed")
+            .await?;
+
+        let mut rows_stream = self.session
+            .execute_iter(prepared, &[])
+            .await?
+            .rows_stream::<(String, i32)>()?;
+
+        let mut result : Vec<CreateCatBreedDto> = Vec::new();
+        while let Some(next_row_res) = rows_stream.next().await {
+            let (name, size): (String, i32) = next_row_res?;
+            result.push(CreateCatBreedDto{name, size});
+        }
+
+        Ok(result)
+    }
+
+    //Here should be implementation of 2 remaining endpoints.
 }

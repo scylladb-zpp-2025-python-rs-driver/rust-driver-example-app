@@ -1,5 +1,5 @@
 use scylla::{DeserializeRow, SerializeRow};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fmt::Display;
 use uuid::Uuid;
 
