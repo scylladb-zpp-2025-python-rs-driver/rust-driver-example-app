@@ -98,11 +98,12 @@ impl Service {
         Ok(())
     }
 
-    pub async fn read_page(&self, page: usize) -> Result<Vec<String>> {
+    pub async fn read_page(&self, page: usize) -> Result<String> {
         let mut paging_state = PagingState::start();
 
         let mut page_idx = 0;
 
+        let mut breeds = Vec::new();
         loop {
             page_idx += 1;
             let (res, paging_state_response) = self
@@ -111,20 +112,39 @@ impl Service {
                 .await?;
 
             match paging_state_response.into_paging_control_flow() {
-                ControlFlow::Break(()) => return Err(anyhow::Error::msg("Page not found")),
+                ControlFlow::Break(()) => break,
                 ControlFlow::Continue(new_paging_state) => {
                     paging_state = new_paging_state;
                 }
             }
             if page_idx == page {
-                let mut breeds = Vec::new();
                 for row in res.into_rows_result()?.rows::<CatBreed>()? {
                     let breed = row?;
-                    breeds.push(breed.to_strit());
+                    breeds.push(breed);
                 }
-                return Ok(breeds);
             }
         }
+        if breeds.is_empty() {
+            return Err(anyhow::Error::msg("Page not found"));
+        }
+        let mut result = String::new();
+        result.push_str(format!("Page: {}\n", page).as_str());
+
+        let mut total = 0;
+        for breed in breeds {
+            result.push_str(
+                format!(
+                    "id : '{}', name: '{}', size: '{}'\n",
+                    breed.id, breed.name, breed.size
+                )
+                .as_str(),
+            );
+            total += breed.size;
+        }
+
+        result.push_str(format!("All these cats together weigh: {}!!!\n", total).as_str());
+
+        Ok(result)
     }
 
     //Here should be implementation of our 4 enpoints that are listed in docs

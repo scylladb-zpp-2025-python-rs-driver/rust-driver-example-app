@@ -13,11 +13,11 @@ pub struct CatBreed {
     pub size: i32,
 }
 
-impl CatBreed {
-    pub fn to_strit(&self) -> String {
-        format!("name : '{}', '{}', '{}'\n", self.id, self.name, self.size)
-    }
-}
+// impl CatBreed {
+//     pub fn to_strit(&self) -> String {
+//         format!("name : '{}', '{}', '{}'\n", self.id, self.name, self.size)
+//     }
+// }
 
 #[derive(Debug, Deserialize, SerializeRow)]
 pub struct CreateCatBreedDto {

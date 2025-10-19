@@ -35,7 +35,7 @@ pub async fn read_handler(
     Path(page): Path<usize>,
 ) -> impl IntoResponse {
     match service.read_page(page).await {
-        Ok(breeds) => (StatusCode::OK, Json(breeds)).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(e.to_string())).into_response(),
+        Ok(breeds) => (StatusCode::OK, breeds).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }
