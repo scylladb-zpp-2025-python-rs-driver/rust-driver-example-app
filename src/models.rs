@@ -1,5 +1,5 @@
 use scylla::{DeserializeRow, SerializeRow};
-use serde::{Deserialize};
+use serde::Deserialize;
 use std::fmt::Display;
 use uuid::Uuid;
 
@@ -11,6 +11,12 @@ pub struct CatBreed {
     pub id: Uuid,
     pub name: String,
     pub size: i32,
+}
+
+impl CatBreed {
+    pub fn to_strit(&self) -> String {
+        format!("name : '{}', '{}', '{}'\n", self.id, self.name, self.size)
+    }
 }
 
 #[derive(Debug, Deserialize, SerializeRow)]

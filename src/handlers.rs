@@ -1,5 +1,6 @@
 use crate::models::{CreateCatBreedDto, QueryOptions};
 use crate::service::Service;
+use axum::extract::Path;
 use axum::extract::{Json, Query, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -11,7 +12,6 @@ pub async fn insert_batch_handler(
     Query(options): Query<QueryOptions>,
     Json(payload): Json<Vec<CreateCatBreedDto>>,
 ) -> impl IntoResponse {
-    
     match service.insert_batch(payload, options).await {
         Ok(_) => (StatusCode::CREATED, "Inserted successfully").into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
@@ -23,9 +23,19 @@ pub async fn insert_handler(
     Query(options): Query<QueryOptions>,
     Json(payload): Json<CreateCatBreedDto>,
 ) -> impl IntoResponse {
-
     match service.insert(payload, options).await {
         Ok(_) => (StatusCode::CREATED, "Inserted successfully").into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
+    }
+}
+
+pub async fn read_handler(
+    State(service): State<Arc<Service>>,
+    Query(_options): Query<QueryOptions>,
+    Path(page): Path<usize>,
+) -> impl IntoResponse {
+    match service.read_page(page).await {
+        Ok(breeds) => (StatusCode::OK, Json(breeds)).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(e.to_string())).into_response(),
     }
 }
