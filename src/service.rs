@@ -1,4 +1,4 @@
-use crate::models::{CatBreedDto, QueryOptions};
+use crate::models::{CatBreed, CatBreedDto, QueryOptions};
 use anyhow::Result;
 use scylla::client::session::Session;
 use scylla::observability::history::{HistoryCollector, StructuredHistory};
@@ -8,6 +8,8 @@ use scylla::statement::batch::Batch;
 use scylla::statement::prepared::PreparedStatement;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use futures::StreamExt;
+use uuid::Uuid;
 // For now we are using anyhow result but in future we should do custom errors, for the users
 
 // I think each of us can make statement for their endpoint prepared and add it to fields
@@ -91,5 +93,31 @@ impl Service {
         Ok(())
     }
 
-    //Here should be implementation of our 4 enpoints that are listed in docs
+
+    pub async fn select_all(&self, options: QueryOptions) -> Result<Vec<CatBreedDto>> {
+        let mut prepared: PreparedStatement = self.session
+            // Table name hardcoded for now.
+            .prepare("SELECT * FROM cat_ks.cat_breed")
+            .await?;
+
+        self.handle_debug_option(&options.debug, &self.history_collector);
+        prepared.set_load_balancing_policy(self.handle_node_option(options.node));
+
+        let mut rows_stream = self.session
+            .execute_iter(prepared, &[])
+            .await?
+            .rows_stream::<CatBreed>()?;
+
+        let mut result : Vec<CatBreedDto> = Vec::new();
+        while let Some(next_row_res) = rows_stream.next().await {
+            let c: CatBreed = next_row_res?;
+            let name = c.name;
+            let size = c.size;
+            result.push(CatBreedDto{name, size});
+        }
+
+        Ok(result)
+    }
+
+    //Here should be implementation of 2 remaining endpoints.
 }

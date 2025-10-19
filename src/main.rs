@@ -4,8 +4,8 @@ mod models;
 mod service;
 
 use anyhow::Result;
-use axum::{Router, routing::post};
-use handlers::{insert_batch_handler, insert_handler};
+use axum::{Router, routing::post, routing::get};
+use handlers::{insert_batch_handler, insert_handler, select_all_handler};
 use scylla::client::execution_profile::ExecutionProfile;
 use scylla::client::session::Session;
 use scylla::client::session_builder::SessionBuilder;
@@ -52,6 +52,7 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/insert_batch", post(insert_batch_handler))
         .route("/insert", post(insert_handler))
+        .route("/select_all", get(select_all_handler))
         .with_state(service);
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
