@@ -1,14 +1,16 @@
-use crate::models::CatBreed;
-use crate::models::{CreateCatBreedDto, QueryOptions};
-use anyhow::Result;
+use crate::models::{CatBreed, CatBreedDto, QueryOptions};
+use anyhow::{Ok, Result};
+use futures::StreamExt;
 use scylla::client::session::Session;
 use scylla::observability::history::{HistoryCollector, StructuredHistory};
 use scylla::policies::load_balancing::NodeIdentifier::NodeAddress;
-use scylla::policies::load_balancing::SingleTargetLoadBalancingPolicy;
+
+use scylla::policies::load_balancing::{LoadBalancingPolicy, SingleTargetLoadBalancingPolicy};
 use scylla::response::PagingState;
 use scylla::statement::Statement;
 use scylla::statement::batch::Batch;
 use scylla::statement::prepared::PreparedStatement;
+use std::net::SocketAddr;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 // For now we are using anyhow result but in future we should do custom errors, for the users
@@ -23,6 +25,8 @@ pub struct Service {
 }
 impl Service {
     pub async fn new(session: Session) -> Result<Self> {
+        // We have to decide if we want to have 1 history collector for all endpoints
+        // or for each. They have not specified it in the docs so probably does not matter.
         let history_collector = Arc::new(HistoryCollector::new());
 
         let mut prepared_insert = session
@@ -45,55 +49,57 @@ impl Service {
         })
     }
 
-    fn apply_options(
-        ps: &mut PreparedStatement,
-        history_collector: &HistoryCollector,
-        options: QueryOptions,
-    ) {
-        // We have to fix this (sometimes works)
-        if let Some(node_str) = options.node {
-            if let Ok(addr) = node_str.parse() {
-                let load_balancing_policy =
-                    SingleTargetLoadBalancingPolicy::new(NodeAddress(addr), None);
-                ps.set_load_balancing_policy(Some(load_balancing_policy));
-            }
-        }
-
-        if let Some(true) = options.debug {
+    fn handle_debug_option(&self, debug: &Option<bool>, history_collector: &HistoryCollector) {
+        if let Some(true) = debug {
             let structured_history: StructuredHistory =
                 history_collector.clone_structured_history();
             println!("Query history: {}", structured_history)
         }
     }
 
-    pub async fn insert(&self, row: CreateCatBreedDto, options: QueryOptions) -> Result<()> {
-        let mut ps = self.prepared_insert.clone();
-        Self::apply_options(&mut ps, &self.history_collector, options);
+    // I believe this works but there is problem with connecting to our other nodes,
+    // as the driver believes that the other nodes are 172.42.0.3:9042, 172.42.0.4:9042
+    // and not localhost:9043, localhost:9044 and when we try to connect to the other ip address
+    // i get error that i cannot do that (idk some private docker network??) so if someone could
+    // take a look at this.
+    fn handle_node_option(&self, node: Option<String>) -> Option<Arc<dyn LoadBalancingPolicy>> {
+        node.and_then(|node_str| node_str.parse::<SocketAddr>().ok())
+            .map(|addr| SingleTargetLoadBalancingPolicy::new(NodeAddress(addr), None))
+    }
 
-        self.session.execute_unpaged(&ps, row).await?;
+    pub async fn insert(&self, cat_breed: CatBreedDto, options: QueryOptions) -> Result<()> {
+        let mut ps = self.prepared_insert.clone();
+        self.handle_debug_option(&options.debug, &self.history_collector);
+        // If user gives a node parameter set load balancing policy for this query, if not
+        // use session default policy. Here if handle_node_option returns None it clears policies
+        // set earlier, but it is not a problem for our program as we use only session default policies
+        ps.set_load_balancing_policy(self.handle_node_option(options.node));
+
+        self.session.execute_unpaged(&ps, cat_breed).await?;
 
         Ok(())
     }
 
     pub async fn insert_batch(
         &self,
-        rows: Vec<CreateCatBreedDto>,
+        cat_breeds: Vec<CatBreedDto>,
         options: QueryOptions,
     ) -> Result<()> {
-        let mut ps = self.prepared_insert.clone();
-        Self::apply_options(&mut ps, &self.history_collector, options);
+        self.handle_debug_option(&options.debug, &self.history_collector);
 
-        if rows.is_empty() {
+        if cat_breeds.is_empty() {
             return Ok(());
         }
 
         let mut batch: Batch = Default::default();
+        batch.set_history_listener(self.history_collector.clone());
+        batch.set_load_balancing_policy(self.handle_node_option(options.node));
 
-        for _ in &rows {
-            batch.append_statement(ps.clone());
+        for _ in &cat_breeds {
+            batch.append_statement(self.prepared_insert.clone());
         }
 
-        self.session.batch(&batch, rows).await?;
+        self.session.batch(&batch, cat_breeds).await?;
 
         Ok(())
     }
@@ -143,9 +149,35 @@ impl Service {
         }
 
         result.push_str(format!("All these cats together weigh: {}!!!\n", total).as_str());
+        Ok(result)
+    }
+
+    pub async fn select_all(&self, options: QueryOptions) -> Result<Vec<CatBreedDto>> {
+        let mut prepared: PreparedStatement = self
+            .session
+            // Table name hardcoded for now.
+            .prepare("SELECT * FROM cat_ks.cat_breed")
+            .await?;
+
+        self.handle_debug_option(&options.debug, &self.history_collector);
+        prepared.set_load_balancing_policy(self.handle_node_option(options.node));
+
+        let mut rows_stream = self
+            .session
+            .execute_iter(prepared, &[])
+            .await?
+            .rows_stream::<CatBreed>()?;
+
+        let mut result: Vec<CatBreedDto> = Vec::new();
+        while let Some(next_row_res) = rows_stream.next().await {
+            let c: CatBreed = next_row_res?;
+            let name = c.name;
+            let size = c.size;
+            result.push(CatBreedDto { name, size });
+        }
 
         Ok(result)
     }
 
-    //Here should be implementation of our 4 enpoints that are listed in docs
+    // Here should be implementation of 1 remaining endpoint.
 }

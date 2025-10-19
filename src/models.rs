@@ -1,6 +1,5 @@
 use scylla::{DeserializeRow, SerializeRow};
-use serde::Deserialize;
-use std::fmt::Display;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 //Later here should be some model with custom serialization/deserialization
@@ -13,23 +12,10 @@ pub struct CatBreed {
     pub size: i32,
 }
 
-// impl CatBreed {
-//     pub fn to_strit(&self) -> String {
-//         format!("name : '{}', '{}', '{}'\n", self.id, self.name, self.size)
-//     }
-// }
-
-#[derive(Debug, Deserialize, SerializeRow)]
-pub struct CreateCatBreedDto {
+#[derive(Debug, Deserialize, Serialize, SerializeRow)]
+pub struct CatBreedDto {
     pub name: String,
     pub size: i32,
-}
-
-// Just for debuging etc
-impl Display for CatBreed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}, {}, {}\n", self.id, self.name, self.size)
-    }
 }
 
 #[derive(Debug, Deserialize)]
