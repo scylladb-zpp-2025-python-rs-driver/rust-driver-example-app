@@ -28,7 +28,7 @@ async fn main() -> Result<()> {
 
     // For now hardcoded node address, later add env variable
     let session: Session = SessionBuilder::new()
-        .known_node("127.0.0.1:9042")
+        .known_node("127.0.0.2:9042")
         .default_execution_profile_handle(handle.clone())
         .build()
         .await?;
