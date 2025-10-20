@@ -76,12 +76,6 @@ async fn main() -> Result<()> {
             &[],
         )
         .await?;
-    session
-        .query_unpaged(
-            "INSERT INTO cat_ks.cat_breed (id, name, size) VALUES (uuid(), 'Sphynx', 1)",
-            &[],
-        )
-        .await?;
 
     let service = service::Service::new(session).await?;
 
@@ -91,7 +85,7 @@ async fn main() -> Result<()> {
     let app = Router::new()
         .route("/insert_batch", post(insert_batch_handler))
         .route("/insert", post(insert_handler))
-        .route("/read/{page}", get(read_handler))
+        .route("/read", get(read_handler))
         .route("/select_all", get(select_all_handler))
         .with_state(service);
 

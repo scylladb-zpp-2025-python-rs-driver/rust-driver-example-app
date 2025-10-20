@@ -104,31 +104,35 @@ impl Service {
         Ok(())
     }
 
-    pub async fn read_page(&self, page: usize) -> Result<String> {
+    pub async fn read_page(&self, options: QueryOptions) -> Result<String> {
+        self.handle_debug_option(&options.debug, &self.history_collector);
+        let mut ps = self.prepared_read.clone();
+        ps.set_load_balancing_policy(self.handle_node_option(options.node));
         let mut paging_state = PagingState::start();
 
         let mut page_idx = 0;
 
         let mut breeds = Vec::new();
+        let page = options.page.unwrap_or(0);
         loop {
-            page_idx += 1;
             let (res, paging_state_response) = self
                 .session
-                .execute_single_page(&self.prepared_read, &[], paging_state)
+                .execute_single_page(&ps, &[], paging_state)
                 .await?;
 
-            match paging_state_response.into_paging_control_flow() {
-                ControlFlow::Break(()) => break,
-                ControlFlow::Continue(new_paging_state) => {
-                    paging_state = new_paging_state;
-                }
-            }
             if page_idx == page {
                 for row in res.into_rows_result()?.rows::<CatBreed>()? {
                     let breed = row?;
                     breeds.push(breed);
                 }
             }
+            match paging_state_response.into_paging_control_flow() {
+                ControlFlow::Break(()) => break,
+                ControlFlow::Continue(new_paging_state) => {
+                    paging_state = new_paging_state;
+                }
+            }
+            page_idx += 1;
         }
         if breeds.is_empty() {
             return Err(anyhow::Error::msg("Page not found"));

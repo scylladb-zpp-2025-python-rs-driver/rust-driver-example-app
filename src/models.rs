@@ -20,6 +20,7 @@ pub struct CatBreedDto {
 
 #[derive(Debug, Deserialize)]
 pub struct QueryOptions {
+    pub page: Option<usize>,
     pub debug: Option<bool>,
     pub node: Option<String>,
 }
