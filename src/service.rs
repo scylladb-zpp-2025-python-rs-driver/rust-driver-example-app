@@ -1,4 +1,4 @@
-use crate::models::{CatBreed, CatBreedDto, QueryOptions};
+use crate::models::{Cat, CatBreed, CatBreedDto, QueryOptions};
 use anyhow::{Ok, Result};
 use futures::StreamExt;
 use scylla::client::session::Session;
@@ -36,7 +36,7 @@ impl Service {
         prepared_insert.set_history_listener(history_collector.clone());
 
         let mut prepared_read = session
-            .prepare(Statement::new("SELECT * FROM cat_ks.cat_breed").with_page_size(3))
+            .prepare(Statement::new("SELECT * FROM cat_ks.cat").with_page_size(3))
             .await?;
 
         prepared_read.set_history_listener(history_collector.clone());
@@ -112,7 +112,7 @@ impl Service {
 
         let mut page_idx = 0;
 
-        let mut breeds = Vec::new();
+        let mut cats = Vec::new();
         let page = options.page.unwrap_or(0);
         loop {
             let (res, paging_state_response) = self
@@ -121,9 +121,9 @@ impl Service {
                 .await?;
 
             if page_idx == page {
-                for row in res.into_rows_result()?.rows::<CatBreed>()? {
-                    let breed = row?;
-                    breeds.push(breed);
+                for row in res.into_rows_result()?.rows::<Cat>()? {
+                    let cat = row?;
+                    cats.push(cat);
                 }
             }
             match paging_state_response.into_paging_control_flow() {
@@ -134,25 +134,23 @@ impl Service {
             }
             page_idx += 1;
         }
-        if breeds.is_empty() {
+        if cats.is_empty() {
             return Err(anyhow::Error::msg("Page not found"));
         }
         let mut result = String::new();
         result.push_str(format!("Page: {}\n", page).as_str());
 
-        let mut total = 0;
-        for breed in breeds {
+        for cat in cats {
             result.push_str(
                 format!(
-                    "id : '{}', name: '{}', size: '{}'\n",
-                    breed.id, breed.name, breed.size
+                    "name: '{}', country_id: '{}', local_number: '{}', \n",
+                    cat.name, cat.registered_number.country_id, cat.registered_number.local_number
                 )
                 .as_str(),
             );
-            total += breed.size;
         }
 
-        result.push_str(format!("All these cats together weigh: {}!!!\n", total).as_str());
+        // result.push_str(format!("All these cats together weigh: {}!!!\n", total).as_str());
         Ok(result)
     }
 

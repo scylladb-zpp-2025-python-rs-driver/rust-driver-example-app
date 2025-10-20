@@ -33,7 +33,7 @@ pub async fn read_handler(
     Query(options): Query<QueryOptions>,
 ) -> impl IntoResponse {
     match service.read_page(options).await {
-        Ok(breeds) => (StatusCode::OK, breeds).into_response(),
+        Ok(cats) => (StatusCode::OK, cats).into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }
