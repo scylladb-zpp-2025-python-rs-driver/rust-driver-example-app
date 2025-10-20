@@ -21,7 +21,7 @@ async fn main() -> Result<()> {
         .consistency(Consistency::LocalQuorum)
         .request_timeout(Some(Duration::from_secs(10)))
         .load_balancing_policy(Arc::new(load_balancing::DefaultPolicy::default()))
-        .retry_policy(Arc::new(DefaultRetryPolicy::default()))
+        .retry_policy(Arc::new(DefaultRetryPolicy::new()))
         .build();
 
     let handle = execution_profile.into_handle();
@@ -36,6 +36,23 @@ async fn main() -> Result<()> {
     //idk how to name it, we can change it later
     //also idk if we should have this in main, but works for now
     session.query_unpaged("CREATE KEYSPACE IF NOT EXISTS cat_ks WITH REPLICATION = {'class' : 'NetworkTopologyStrategy', 'replication_factor' : 2}", &[]).await?;
+
+    session
+        .query_unpaged("DROP TABLE IF EXISTS cat_ks.cat", &[])
+        .await?;
+    session
+        .query_unpaged(
+            "CREATE TABLE IF NOT EXISTS cat_ks.cat(id uuid, name text, registered_number text, primary key (id))",
+            &[],
+        )
+        .await?;
+
+    session
+        .query_unpaged(
+            "INSERT INTO cat_ks.cat (id, name, registered_number) VALUES (uuid(), 'NITKA', '2313311-11111')",
+            &[],
+        )
+        .await?;
 
     session
         .query_unpaged("DROP TABLE IF EXISTS cat_ks.cat_breed", &[])
