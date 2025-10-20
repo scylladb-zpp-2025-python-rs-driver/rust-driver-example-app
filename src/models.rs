@@ -18,6 +18,15 @@ pub struct CatBreedDto {
     pub size: i32,
 }
 
+impl From<CatBreed> for CatBreedDto {
+    fn from(cat: CatBreed) -> Self {
+        CatBreedDto {
+            name: cat.name,
+            size: cat.size,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct QueryOptions {
     pub debug: Option<bool>,
