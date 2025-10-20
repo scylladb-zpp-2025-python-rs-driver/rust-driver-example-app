@@ -21,7 +21,7 @@ async fn main() -> Result<()> {
         .consistency(Consistency::LocalQuorum)
         .request_timeout(Some(Duration::from_secs(10)))
         .load_balancing_policy(Arc::new(load_balancing::DefaultPolicy::default()))
-        .retry_policy(Arc::new(DefaultRetryPolicy::default()))
+        .retry_policy(Arc::new(DefaultRetryPolicy::new()))
         .build();
 
     let handle = execution_profile.into_handle();

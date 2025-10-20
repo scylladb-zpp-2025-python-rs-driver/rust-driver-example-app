@@ -29,7 +29,7 @@ pub struct RegisteredNumber {
 }
 
 impl RegisteredNumber {
-    fn to_string(&self) -> String {
+    fn as_string(&self) -> String {
         format!("{}-{}", self.country_id, self.local_number)
     }
 
@@ -63,7 +63,7 @@ impl SerializeRow for Cat {
         ctx: &RowSerializationContext<'_>,
         writer: &mut RowWriter<'_>,
     ) -> Result<(), SerializationError> {
-        let registered_number = &self.registered_number.to_string();
+        let registered_number = &self.registered_number.as_string();
         (&self.id, &self.name, registered_number).serialize(ctx, writer)
     }
     fn is_empty(&self) -> bool {
@@ -81,7 +81,7 @@ impl<'frame, 'metadata> DeserializeRow<'frame, 'metadata> for Cat {
             <(Uuid, String, String) as DeserializeRow<'frame, 'metadata>>::deserialize(row)?;
 
         let registered_number = RegisteredNumber::from_str(&registered_number_str)
-            .map_err(|e| DeserializationError::new(e))?;
+            .map_err(DeserializationError::new)?;
 
         Ok(Cat {
             id,
