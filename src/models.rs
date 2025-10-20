@@ -91,6 +91,12 @@ impl<'frame, 'metadata> DeserializeRow<'frame, 'metadata> for Cat {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum OneOrMany<T> {
+    One(T),
+    Many(Vec<T>),
+}
 #[derive(Debug, SerializeRow, DeserializeRow)]
 pub struct CatBreed {
     pub id: Uuid,

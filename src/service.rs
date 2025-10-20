@@ -1,4 +1,4 @@
-use crate::models::{Cat, CatBreed, CatBreedDto, QueryOptions};
+use crate::models::{Cat, CatBreed, CatBreedDto, OneOrMany, QueryOptions};
 use anyhow::{Ok, Result};
 use futures::StreamExt;
 use scylla::client::session::Session;
@@ -57,49 +57,59 @@ impl Service {
         }
     }
 
-    // I believe this works but there is problem with connecting to our other nodes,
-    // as the driver believes that the other nodes are 172.42.0.3:9042, 172.42.0.4:9042
-    // and not localhost:9043, localhost:9044 and when we try to connect to the other ip address
-    // i get error that i cannot do that (idk some private docker network??) so if someone could
-    // take a look at this.
     fn handle_node_option(&self, node: Option<String>) -> Option<Arc<dyn LoadBalancingPolicy>> {
         node.and_then(|node_str| node_str.parse::<SocketAddr>().ok())
             .map(|addr| SingleTargetLoadBalancingPolicy::new(NodeAddress(addr), None))
     }
 
-    pub async fn insert(&self, cat_breed: CatBreedDto, options: QueryOptions) -> Result<()> {
+    async fn insert_one(&self, cat_breed: CatBreedDto, options: QueryOptions) -> Result<()> {
         let mut ps = self.prepared_insert.clone();
-        self.handle_debug_option(&options.debug, &self.history_collector);
         // If user gives a node parameter set load balancing policy for this query, if not
         // use session default policy. Here if handle_node_option returns None it clears policies
         // set earlier, but it is not a problem for our program as we use only session default policies
-        ps.set_load_balancing_policy(self.handle_node_option(options.node));
+        let load_balance_policy = self.handle_node_option(options.node);
+        ps.set_load_balancing_policy(load_balance_policy);
 
         self.session.execute_unpaged(&ps, cat_breed).await?;
 
         Ok(())
     }
 
-    pub async fn insert_batch(
+    pub async fn insert_many(
         &self,
         cat_breeds: Vec<CatBreedDto>,
         options: QueryOptions,
     ) -> Result<()> {
-        self.handle_debug_option(&options.debug, &self.history_collector);
-
         if cat_breeds.is_empty() {
             return Ok(());
         }
 
         let mut batch: Batch = Default::default();
         batch.set_history_listener(self.history_collector.clone());
-        batch.set_load_balancing_policy(self.handle_node_option(options.node));
+
+        let load_balance_policy = self.handle_node_option(options.node);
+        batch.set_load_balancing_policy(load_balance_policy);
 
         for _ in &cat_breeds {
             batch.append_statement(self.prepared_insert.clone());
         }
 
         self.session.batch(&batch, cat_breeds).await?;
+
+        Ok(())
+    }
+
+    pub async fn insert(
+        &self,
+        payload: OneOrMany<CatBreedDto>,
+        options: QueryOptions,
+    ) -> Result<()> {
+        self.handle_debug_option(&options.debug, &self.history_collector);
+
+        match payload {
+            OneOrMany::One(cat_breed) => self.insert_one(cat_breed, options).await?,
+            OneOrMany::Many(cat_breeds) => self.insert_many(cat_breeds, options).await?,
+        }
 
         Ok(())
     }
