@@ -5,6 +5,12 @@ use uuid::Uuid;
 //Later here should be some model with custom serialization/deserialization
 //error messages
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum OneOrMany<T> {
+    One(T),
+    Many(Vec<T>),
+}
 #[derive(Debug, SerializeRow, DeserializeRow)]
 pub struct CatBreed {
     pub id: Uuid,
