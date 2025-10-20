@@ -1,10 +1,10 @@
 use crate::models::{Cat, CatBreed, CatBreedDto, OneOrMany, QueryOptions};
 use anyhow::{Ok, Result};
-use futures::StreamExt;
 use scylla::client::session::Session;
 use scylla::observability::history::{HistoryCollector, StructuredHistory};
 use scylla::policies::load_balancing::NodeIdentifier::NodeAddress;
 
+use scylla::client::pager::TypedRowStream;
 use scylla::policies::load_balancing::{LoadBalancingPolicy, SingleTargetLoadBalancingPolicy};
 use scylla::response::PagingState;
 use scylla::statement::Statement;
@@ -21,6 +21,7 @@ pub struct Service {
     session: Session,
     prepared_insert: PreparedStatement,
     prepared_read: PreparedStatement,
+    prepared_select: PreparedStatement,
     history_collector: Arc<HistoryCollector>,
 }
 impl Service {
@@ -41,10 +42,16 @@ impl Service {
 
         prepared_read.set_history_listener(history_collector.clone());
 
+        let mut prepared_select = session.prepare("SELECT * FROM cat_ks.cat_breed").await?;
+
+        prepared_select.set_is_idempotent(true);
+        prepared_select.set_history_listener(history_collector.clone());
+
         Ok(Service {
             session,
             prepared_insert,
             prepared_read,
+            prepared_select,
             history_collector,
         })
     }
@@ -164,31 +171,38 @@ impl Service {
         Ok(result)
     }
 
-    pub async fn select_all(&self, options: QueryOptions) -> Result<Vec<CatBreedDto>> {
-        let mut prepared: PreparedStatement = self
-            .session
-            // Table name hardcoded for now.
-            .prepare("SELECT * FROM cat_ks.cat_breed")
-            .await?;
+    // In case it's ok to store everything in one vector.
+    // pub async fn select_all(&self, options: QueryOptions) -> Result<Vec<CatBreedDto>> {
+    //     let mut prepared = self.prepared_select.clone();
+    //     self.handle_debug_option(&options.debug, &self.history_collector);
+    //     prepared.set_load_balancing_policy(self.handle_node_option(options.node));
+    //
+    //     let mut rows_stream = self
+    //         .session
+    //         .execute_iter(prepared, &[])
+    //         .await?
+    //         .rows_stream::<CatBreed>()?;
+    //
+    //     let mut result: Vec<CatBreedDto> = Vec::new();
+    //     while let Some(next_row_res) = rows_stream.next().await {
+    //         let c: CatBreed = next_row_res?;
+    //         result.push(c.into());
+    //     }
+    //
+    //     Ok(result)
+    // }
 
+    pub async fn select_all(&self, options: QueryOptions) -> Result<TypedRowStream<CatBreed>> {
+        let prepared = self.prepared_select.clone();
         self.handle_debug_option(&options.debug, &self.history_collector);
-        prepared.set_load_balancing_policy(self.handle_node_option(options.node));
 
-        let mut rows_stream = self
+        let rows_stream = self
             .session
             .execute_iter(prepared, &[])
             .await?
             .rows_stream::<CatBreed>()?;
 
-        let mut result: Vec<CatBreedDto> = Vec::new();
-        while let Some(next_row_res) = rows_stream.next().await {
-            let c: CatBreed = next_row_res?;
-            let name = c.name;
-            let size = c.size;
-            result.push(CatBreedDto { name, size });
-        }
-
-        Ok(result)
+        Ok(rows_stream)
     }
 
     // Here should be implementation of 1 remaining endpoint.
