@@ -1,7 +1,6 @@
 use crate::models::{CatBreedDto, OneOrMany, QueryOptions};
 use crate::service::Service;
 use axum::body::{Body, Bytes};
-use axum::extract::Path;
 use axum::extract::{Json, Query, State};
 use axum::http::{Response, StatusCode};
 use axum::response::IntoResponse;
