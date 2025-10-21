@@ -5,7 +5,7 @@ mod service;
 
 use anyhow::Result;
 use axum::{Router, routing::get, routing::post};
-use handlers::{insert_handler, read_handler, select_all_handler, metadata_handler};
+use handlers::{insert_handler, metadata_handler, read_handler, select_all_handler};
 use scylla::client::execution_profile::ExecutionProfile;
 use scylla::client::session::Session;
 use scylla::client::session_builder::SessionBuilder;
@@ -32,14 +32,9 @@ async fn main() -> Result<()> {
         .default_execution_profile_handle(handle.clone())
         .build()
         .await?;
+    
+    session.query_unpaged("CREATE KEYSPACE IF NOT EXISTS cat_ks WITH REPLICATION = {'class' : 'SimpleStrategy', 'replication_factor' : 2}", &[]).await?;
 
-    //idk how to name it, we can change it later
-    //also idk if we should have this in main, but works for now
-    session.query_unpaged("CREATE KEYSPACE IF NOT EXISTS cat_ks WITH REPLICATION = {'class' : 'NetworkTopologyStrategy', 'replication_factor' : 2}", &[]).await?;
-
-    session
-        .query_unpaged("DROP TABLE IF EXISTS cat_ks.cat", &[])
-        .await?;
     session
         .query_unpaged(
             "CREATE TABLE IF NOT EXISTS cat_ks.cat(id uuid, name text, registered_number text, primary key (id))",
@@ -49,47 +44,7 @@ async fn main() -> Result<()> {
 
     session
         .query_unpaged(
-            "INSERT INTO cat_ks.cat (id, name, registered_number) VALUES (uuid(), 'NITKA', '2313311-11111')",
-            &[],
-        )
-        .await?;
-
-    session
-        .query_unpaged("DROP TABLE IF EXISTS cat_ks.cat_breed", &[])
-        .await?;
-    session
-        .query_unpaged(
             "CREATE TABLE IF NOT EXISTS cat_ks.cat_breed (id uuid, name text, size int, primary key (id))",
-            &[],
-        )
-        .await?;
-    session
-        .query_unpaged(
-            "INSERT INTO cat_ks.cat_breed (id, name, size) VALUES (uuid(), 'Siamese', 1)",
-            &[],
-        )
-        .await?;
-    session
-        .query_unpaged(
-            "INSERT INTO cat_ks.cat_breed (id, name, size) VALUES (uuid(), 'Persian', 2)",
-            &[],
-        )
-        .await?;
-    session
-        .query_unpaged(
-            "INSERT INTO cat_ks.cat_breed (id, name, size) VALUES (uuid(), 'Maine Coon', 3)",
-            &[],
-        )
-        .await?;
-    session
-        .query_unpaged(
-            "INSERT INTO cat_ks.cat_breed (id, name, size) VALUES (uuid(), 'Bengal', 2)",
-            &[],
-        )
-        .await?;
-    session
-        .query_unpaged(
-            "INSERT INTO cat_ks.cat_breed (id, name, size) VALUES (uuid(), 'Ragdoll', 3)",
             &[],
         )
         .await?;

@@ -8,9 +8,6 @@ use scylla::{DeserializeRow, SerializeRow};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-//Later here should be some model with custom serialization/deserialization
-//error messages
-//
 #[derive(Debug)]
 pub struct RegisteredNumberParseError(String);
 
@@ -135,9 +132,9 @@ pub struct TableSelector {
 #[derive(Debug, Serialize)]
 pub struct ColumnInfoDto {
     pub name: String,
-    pub kind: String,                  // partition_key / clustering / regular / static
-    pub position: Option<i32>,         // position in key (if applicable)
-    pub r#type: String,                // type (ie. text, int, uuid)
+    pub kind: String,          // partition_key / clustering / regular / static
+    pub position: Option<i32>, // position in key (if applicable)
+    pub r#type: String,        // type (ie. text, int, uuid)
     pub clustering_order: Option<String>, // ASC / DESC (if applicable)
 }
 

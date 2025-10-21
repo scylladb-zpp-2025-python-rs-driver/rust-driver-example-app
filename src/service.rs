@@ -1,8 +1,10 @@
-use crate::models::{Cat, CatBreed, CatBreedDto, OneOrMany, QueryOptions,
-    TableSelector, ColumnInfoDto, TableMetadataDto, IndexInfoDto};
+use crate::models::{
+    Cat, CatBreed, CatBreedDto, ColumnInfoDto, IndexInfoDto, OneOrMany, QueryOptions,
+    TableMetadataDto, TableSelector,
+};
 use anyhow::{Ok, Result};
 use scylla::client::session::Session;
-use scylla::observability::history::{HistoryCollector, StructuredHistory};
+use scylla::observability::history::{HistoryCollector};
 use scylla::policies::load_balancing::NodeIdentifier::NodeAddress;
 
 use scylla::client::pager::TypedRowStream;
@@ -14,11 +16,10 @@ use scylla::statement::prepared::PreparedStatement;
 use std::net::SocketAddr;
 use std::ops::ControlFlow;
 use std::sync::Arc;
-// For now we are using anyhow result but in future we should do custom errors, for the users
+// For now we are using anyhow result but in future we should implement custom errors, for the users
+use futures_util::StreamExt;
 use std::collections::HashMap;
 
-// I think each of us can make statement for their endpoint prepared and add it to fields
-// in service idk if this is how it should be done just my idea
 pub struct Service {
     session: Session,
     prepared_insert: PreparedStatement,
@@ -28,8 +29,6 @@ pub struct Service {
 }
 impl Service {
     pub async fn new(session: Session) -> Result<Self> {
-        // We have to decide if we want to have 1 history collector for all endpoints
-        // or for each. They have not specified it in the docs so probably does not matter.
         let history_collector = Arc::new(HistoryCollector::new());
 
         let mut prepared_insert = session
@@ -59,9 +58,8 @@ impl Service {
     }
 
     fn handle_debug_option(&self, debug: &Option<bool>, history_collector: &HistoryCollector) {
-        if let Some(true) = debug {
-            let structured_history: StructuredHistory =
-                history_collector.clone_structured_history();
+        if debug.unwrap_or(false) {
+            let structured_history = history_collector.clone_structured_history();
             println!("Query history: {}", structured_history)
         }
     }
@@ -73,9 +71,6 @@ impl Service {
 
     async fn insert_one(&self, cat_breed: CatBreedDto, options: QueryOptions) -> Result<()> {
         let mut ps = self.prepared_insert.clone();
-        // If user gives a node parameter set load balancing policy for this query, if not
-        // use session default policy. Here if handle_node_option returns None it clears policies
-        // set earlier, but it is not a problem for our program as we use only session default policies
         let load_balance_policy = self.handle_node_option(options.node);
         ps.set_load_balancing_policy(load_balance_policy);
 
@@ -207,20 +202,23 @@ impl Service {
         Ok(rows_stream)
     }
 
-    pub async fn table_metadata(&self,  selector: TableSelector, options: QueryOptions)
-        -> Result<TableMetadataDto> {
+    pub async fn table_metadata(
+        &self,
+        selector: TableSelector,
+        options: QueryOptions,
+    ) -> Result<TableMetadataDto> {
         self.handle_debug_option(&options.debug, &self.history_collector);
 
         let mut ps_columns: PreparedStatement = self
             .session
-            .prepare("SELECT column_name, kind, position, type, clustering_order \
+            .prepare(
+                "SELECT column_name, kind, position, type, clustering_order \
                 FROM system_schema.columns \
                 WHERE keyspace_name = ? AND table_name = ?",
             )
             .await?;
         ps_columns.set_history_listener(self.history_collector.clone());
         ps_columns.set_load_balancing_policy(self.handle_node_option(options.node.clone()));
-
 
         let mut ps_indexes: PreparedStatement = self
             .session
@@ -235,7 +233,9 @@ impl Service {
 
         let mut cols_stream = self
             .session
-            .execute_iter(ps_columns, (selector.keyspace.as_str(), selector.table.as_str()),
+            .execute_iter(
+                ps_columns,
+                (selector.keyspace.as_str(), selector.table.as_str()),
             )
             .await?
             .rows_stream::<(String, String, Option<i32>, String, Option<String>)>()?;
@@ -252,7 +252,9 @@ impl Service {
                 partition_key.push((pos, name.clone()));
             } else if kind == "clustering" {
                 let pos = position.unwrap_or(0);
-                let ord = clustering_order.clone().unwrap_or_else(|| "asc".to_string());
+                let ord = clustering_order
+                    .clone()
+                    .unwrap_or_else(|| "asc".to_string());
                 clustering_key.push((pos, name.clone(), ord));
             }
 
@@ -270,7 +272,8 @@ impl Service {
         clustering_key.sort_by_key(|(pos, _, _)| *pos);
 
         let partition_key: Vec<String> = partition_key.into_iter().map(|(_, n)| n).collect();
-        let clustering_key_names: Vec<String> = clustering_key.iter().map(|(_, n, _)| n.clone()).collect();
+        let clustering_key_names: Vec<String> =
+            clustering_key.iter().map(|(_, n, _)| n.clone()).collect();
         let clustering_order: Vec<String> = clustering_key.into_iter().map(|(_, _, o)| o).collect();
 
         let mut idx_stream = self
@@ -285,7 +288,11 @@ impl Service {
         let mut indexes: Vec<IndexInfoDto> = Vec::new();
         while let Some(next_row_res) = idx_stream.next().await {
             let (index_name, kind, options) = next_row_res?;
-            indexes.push(IndexInfoDto { index_name, kind, options });
+            indexes.push(IndexInfoDto {
+                index_name,
+                kind,
+                options,
+            });
         }
 
         Ok(TableMetadataDto {
