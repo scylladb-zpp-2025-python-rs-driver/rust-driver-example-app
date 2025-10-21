@@ -1,4 +1,4 @@
-use crate::models::{CatBreedDto, OneOrMany, QueryOptions};
+use crate::models::{CatBreedDto, OneOrMany, QueryOptions, TableSelector};
 use crate::service::Service;
 use axum::body::{Body, Bytes};
 use axum::extract::{Json, Query, State};
@@ -63,5 +63,16 @@ pub async fn select_all_handler(
                 .body(Body::from_stream(body_stream))
                 .unwrap()
         }
+    }
+}
+
+pub async fn metadata_handler(
+    State(service): State<Arc<Service>>,
+    Query(selector): Query<TableSelector>,
+    Query(options): Query<QueryOptions>,
+) -> impl IntoResponse {
+    match service.table_metadata(selector, options).await {
+        Ok(result) => (StatusCode::OK, Json(result)).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }

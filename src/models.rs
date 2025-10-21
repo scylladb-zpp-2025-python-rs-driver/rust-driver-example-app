@@ -125,3 +125,36 @@ pub struct QueryOptions {
     pub debug: Option<bool>,
     pub node: Option<String>,
 }
+
+#[derive(Debug, Deserialize)]
+pub struct TableSelector {
+    pub keyspace: String,
+    pub table: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ColumnInfoDto {
+    pub name: String,
+    pub kind: String,                  // partition_key / clustering / regular / static
+    pub position: Option<i32>,         // position in key (if applicable)
+    pub r#type: String,                // type (ie. text, int, uuid)
+    pub clustering_order: Option<String>, // ASC / DESC (if applicable)
+}
+
+#[derive(Debug, Serialize)]
+pub struct IndexInfoDto {
+    pub index_name: String,
+    pub kind: String, // ie. CUSTOM / COMPOSITES
+    pub options: std::collections::HashMap<String, String>, // target, class, etc.
+}
+
+#[derive(Debug, Serialize)]
+pub struct TableMetadataDto {
+    pub keyspace: String,
+    pub table: String,
+    pub columns: Vec<ColumnInfoDto>,
+    pub partition_key: Vec<String>,
+    pub clustering_key: Vec<String>,
+    pub clustering_order: Vec<String>, // ASC / DESC
+    pub indexes: Vec<IndexInfoDto>,
+}
