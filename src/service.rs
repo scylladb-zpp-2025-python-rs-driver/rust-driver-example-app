@@ -1,4 +1,5 @@
-use crate::models::{Cat, CatBreed, CatBreedDto, OneOrMany, QueryOptions};
+use crate::models::{Cat, CatBreed, CatBreedDto, OneOrMany, QueryOptions,
+    TableSelector, ColumnInfoDto, TableMetadataDto, IndexInfoDto};
 use anyhow::{Ok, Result};
 use scylla::client::session::Session;
 use scylla::observability::history::{HistoryCollector, StructuredHistory};
@@ -14,6 +15,7 @@ use std::net::SocketAddr;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 // For now we are using anyhow result but in future we should do custom errors, for the users
+use std::collections::HashMap;
 
 // I think each of us can make statement for their endpoint prepared and add it to fields
 // in service idk if this is how it should be done just my idea
@@ -205,5 +207,95 @@ impl Service {
         Ok(rows_stream)
     }
 
-    // Here should be implementation of 1 remaining endpoint.
+    pub async fn table_metadata(&self,  selector: TableSelector, options: QueryOptions)
+        -> Result<TableMetadataDto> {
+        self.handle_debug_option(&options.debug, &self.history_collector);
+
+        let mut ps_columns: PreparedStatement = self
+            .session
+            .prepare("SELECT column_name, kind, position, type, clustering_order \
+                FROM system_schema.columns \
+                WHERE keyspace_name = ? AND table_name = ?",
+            )
+            .await?;
+        ps_columns.set_history_listener(self.history_collector.clone());
+        ps_columns.set_load_balancing_policy(self.handle_node_option(options.node.clone()));
+
+
+        let mut ps_indexes: PreparedStatement = self
+            .session
+            .prepare(
+                "SELECT index_name, kind, options \
+                FROM system_schema.indexes \
+                WHERE keyspace_name = ? AND table_name = ?",
+            )
+            .await?;
+        ps_indexes.set_history_listener(self.history_collector.clone());
+        ps_indexes.set_load_balancing_policy(self.handle_node_option(options.node.clone()));
+
+        let mut cols_stream = self
+            .session
+            .execute_iter(ps_columns, (selector.keyspace.as_str(), selector.table.as_str()),
+            )
+            .await?
+            .rows_stream::<(String, String, Option<i32>, String, Option<String>)>()?;
+
+        let mut columns: Vec<ColumnInfoDto> = Vec::new();
+        let mut partition_key: Vec<(i32, String)> = Vec::new();
+        let mut clustering_key: Vec<(i32, String, String)> = Vec::new(); // (pos, name, order)
+
+        while let Some(next_row_res) = cols_stream.next().await {
+            let (name, kind, position, r#type, clustering_order) = next_row_res?;
+
+            if kind == "partition_key" {
+                let pos = position.unwrap_or(0);
+                partition_key.push((pos, name.clone()));
+            } else if kind == "clustering" {
+                let pos = position.unwrap_or(0);
+                let ord = clustering_order.clone().unwrap_or_else(|| "asc".to_string());
+                clustering_key.push((pos, name.clone(), ord));
+            }
+
+            columns.push(ColumnInfoDto {
+                name,
+                kind,
+                position,
+                r#type,
+                clustering_order,
+            });
+        }
+
+        // Sort partition_key and clustering_key by position
+        partition_key.sort_by_key(|(pos, _)| *pos);
+        clustering_key.sort_by_key(|(pos, _, _)| *pos);
+
+        let partition_key: Vec<String> = partition_key.into_iter().map(|(_, n)| n).collect();
+        let clustering_key_names: Vec<String> = clustering_key.iter().map(|(_, n, _)| n.clone()).collect();
+        let clustering_order: Vec<String> = clustering_key.into_iter().map(|(_, _, o)| o).collect();
+
+        let mut idx_stream = self
+            .session
+            .execute_iter(
+                ps_indexes,
+                (selector.keyspace.as_str(), selector.table.as_str()),
+            )
+            .await?
+            .rows_stream::<(String, String, HashMap<String, String>)>()?;
+
+        let mut indexes: Vec<IndexInfoDto> = Vec::new();
+        while let Some(next_row_res) = idx_stream.next().await {
+            let (index_name, kind, options) = next_row_res?;
+            indexes.push(IndexInfoDto { index_name, kind, options });
+        }
+
+        Ok(TableMetadataDto {
+            keyspace: selector.keyspace,
+            table: selector.table,
+            columns,
+            partition_key,
+            clustering_key: clustering_key_names,
+            clustering_order,
+            indexes,
+        })
+    }
 }

@@ -5,7 +5,7 @@ mod service;
 
 use anyhow::Result;
 use axum::{Router, routing::get, routing::post};
-use handlers::{insert_handler, read_handler, select_all_handler};
+use handlers::{insert_handler, read_handler, select_all_handler, metadata_handler};
 use scylla::client::execution_profile::ExecutionProfile;
 use scylla::client::session::Session;
 use scylla::client::session_builder::SessionBuilder;
@@ -103,6 +103,7 @@ async fn main() -> Result<()> {
         .route("/insert", post(insert_handler))
         .route("/read", get(read_handler))
         .route("/select_all", get(select_all_handler))
+        .route("/metadata", get(metadata_handler))
         .with_state(service);
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
