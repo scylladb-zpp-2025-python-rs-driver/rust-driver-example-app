@@ -4,7 +4,7 @@ use crate::models::{
 };
 use anyhow::{Ok, Result};
 use scylla::client::session::Session;
-use scylla::observability::history::{HistoryCollector};
+use scylla::observability::history::HistoryCollector;
 use scylla::policies::load_balancing::NodeIdentifier::NodeAddress;
 
 use scylla::client::pager::TypedRowStream;
@@ -13,9 +13,10 @@ use scylla::response::PagingState;
 use scylla::statement::Statement;
 use scylla::statement::batch::Batch;
 use scylla::statement::prepared::PreparedStatement;
+use std::fmt::Write;
 use std::net::SocketAddr;
 use std::ops::ControlFlow;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 // For now we are using anyhow result but in future we should implement custom errors, for the users
 use futures_util::StreamExt;
 use std::collections::HashMap;
@@ -26,7 +27,9 @@ pub struct Service {
     prepared_read: PreparedStatement,
     prepared_select: PreparedStatement,
     history_collector: Arc<HistoryCollector>,
+    paging_state: Mutex<Option<Arc<[u8]>>>,
 }
+
 impl Service {
     pub async fn new(session: Session) -> Result<Self> {
         let history_collector = Arc::new(HistoryCollector::new());
@@ -54,6 +57,7 @@ impl Service {
             prepared_read,
             prepared_select,
             history_collector,
+            paging_state: Mutex::new(None),
         })
     }
 
@@ -122,50 +126,46 @@ impl Service {
         self.handle_debug_option(&options.debug, &self.history_collector);
         let mut ps = self.prepared_read.clone();
         ps.set_load_balancing_policy(self.handle_node_option(options.node));
-        let mut paging_state = PagingState::start();
+        let current_paging_state = {
+            let guard = self.paging_state.lock().unwrap();
+            // Take Option<&Arc<[u8]>> from &Option<Arc<[u8]>> and clone it as cloning Arc is cheap
+            guard.as_ref().map(Arc::clone)
+        };
 
-        let mut page_idx = 0;
+        let paging_state = if let Some(paging_state_bytes) = current_paging_state {
+            PagingState::new_from_raw_bytes(paging_state_bytes)
+        } else {
+            PagingState::start()
+        };
 
-        let mut cats = Vec::new();
-        let page = options.page.unwrap_or(0);
-        loop {
-            let (res, paging_state_response) = self
-                .session
-                .execute_single_page(&ps, &[], paging_state)
-                .await?;
+        let (res, paging_state_response) = self
+            .session
+            .execute_single_page(&ps, &[], paging_state)
+            .await?;
 
-            if page_idx == page {
-                for row in res.into_rows_result()?.rows::<Cat>()? {
-                    let cat = row?;
-                    cats.push(cat);
-                }
-            }
-            match paging_state_response.into_paging_control_flow() {
-                ControlFlow::Break(()) => break,
-                ControlFlow::Continue(new_paging_state) => {
-                    paging_state = new_paging_state;
-                }
-            }
-            page_idx += 1;
+        let mut cats = String::new();
+        for row in res.into_rows_result()?.rows::<Cat>()? {
+            let cat = row?;
+            write!(cats, "{}", cat)?;
         }
+        {
+            let mut guard = self.paging_state.lock().unwrap();
+            *guard = match paging_state_response.into_paging_control_flow() {
+                ControlFlow::Continue(new_paging_state) => {
+                    match new_paging_state.as_bytes_slice() {
+                        Some(bytes) => Some(Arc::clone(bytes)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
+
         if cats.is_empty() {
             return Err(anyhow::Error::msg("Page not found"));
         }
-        let mut result = String::new();
-        result.push_str(format!("Page: {}\n", page).as_str());
 
-        for cat in cats {
-            result.push_str(
-                format!(
-                    "name: '{}', country_id: '{}', local_number: '{}', \n",
-                    cat.name, cat.registered_number.country_id, cat.registered_number.local_number
-                )
-                .as_str(),
-            );
-        }
-
-        // result.push_str(format!("All these cats together weigh: {}!!!\n", total).as_str());
-        Ok(result)
+        Ok(cats)
     }
 
     // In case it's ok to store everything in one vector.

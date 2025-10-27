@@ -32,23 +32,117 @@ async fn main() -> Result<()> {
         .default_execution_profile_handle(handle.clone())
         .build()
         .await?;
-    
+
     session.query_unpaged("CREATE KEYSPACE IF NOT EXISTS cat_ks WITH REPLICATION = {'class' : 'SimpleStrategy', 'replication_factor' : 2}", &[]).await?;
 
+    // Drop existing tables first to ensure clean recreation
+    session
+        .query_unpaged("DROP TABLE IF EXISTS cat_ks.cat", &[])
+        .await?;
+
+    session
+        .query_unpaged("DROP TABLE IF EXISTS cat_ks.cat_breed", &[])
+        .await?;
+
+    // Create User Defined Type for RegisteredNumber
     session
         .query_unpaged(
-            "CREATE TABLE IF NOT EXISTS cat_ks.cat(id uuid, name text, registered_number text, primary key (id))",
+            "CREATE TYPE IF NOT EXISTS cat_ks.registered_number (country_id int, local_number int)",
+            &[],
+        )
+        .await?;
+
+    // Create cat table using the UDT
+    session
+           .query_unpaged(
+               "CREATE TABLE cat_ks.cat(id uuid, name text, registered_number cat_ks.registered_number, primary key (id))",
+               &[],
+           )
+           .await?;
+
+    // Create cat_breed table
+    session
+        .query_unpaged(
+            "CREATE TABLE cat_ks.cat_breed (id uuid, name text, size int, primary key (id))",
+            &[],
+        )
+        .await?;
+
+    // Insert sample data for cat table using UDT syntax
+    session
+           .query_unpaged(
+               "INSERT INTO cat_ks.cat (id, name, registered_number) VALUES (uuid(), 'Patch', {country_id: 2313311, local_number: 11111})",
+               &[],
+           )
+           .await?;
+
+    session
+           .query_unpaged(
+               "INSERT INTO cat_ks.cat (id, name, registered_number) VALUES (uuid(), 'Fluffy', {country_id: 1234567, local_number: 98765})",
+               &[],
+           )
+           .await?;
+
+    session
+           .query_unpaged(
+               "INSERT INTO cat_ks.cat (id, name, registered_number) VALUES (uuid(), 'Puffy', {country_id: 5555555, local_number: 12345})",
+               &[],
+           )
+           .await?;
+    session
+           .query_unpaged(
+               "INSERT INTO cat_ks.cat (id, name, registered_number) VALUES (uuid(), 'PLayboy', {country_id: 5555555, local_number: 12345})",
+               &[],
+           )
+           .await?;
+    session
+           .query_unpaged(
+               "INSERT INTO cat_ks.cat (id, name, registered_number) VALUES (uuid(), 'Pumba', {country_id: 5555555, local_number: 12345})",
+               &[],
+           )
+           .await?;
+    session
+            .query_unpaged(
+                "INSERT INTO cat_ks.cat (id, name, registered_number) VALUES (uuid(), 'Roomba', {country_id: 5555555, local_number: 12345})",
+                &[],
+            )
+            .await?;
+
+    // Insert sample data for cat_breed table
+    session
+        .query_unpaged(
+            "INSERT INTO cat_ks.cat_breed (id, name, size) VALUES (uuid(), 'Siamese', 1)",
             &[],
         )
         .await?;
 
     session
         .query_unpaged(
-            "CREATE TABLE IF NOT EXISTS cat_ks.cat_breed (id uuid, name text, size int, primary key (id))",
+            "INSERT INTO cat_ks.cat_breed (id, name, size) VALUES (uuid(), 'Persian', 2)",
             &[],
         )
         .await?;
 
+    session
+        .query_unpaged(
+            "INSERT INTO cat_ks.cat_breed (id, name, size) VALUES (uuid(), 'Maine Coon', 3)",
+            &[],
+        )
+        .await?;
+
+    session
+        .query_unpaged(
+            "INSERT INTO cat_ks.cat_breed (id, name, size) VALUES (uuid(), 'Bengal', 2)",
+            &[],
+        )
+        .await?;
+
+    session
+        .query_unpaged(
+            "INSERT INTO cat_ks.cat_breed (id, name, size) VALUES (uuid(), 'Ragdoll', 3)",
+            &[],
+        )
+        .await?;
     let service = service::Service::new(session).await?;
 
     let service = Arc::new(service);
