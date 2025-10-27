@@ -73,7 +73,7 @@ impl Service {
             .map(|addr| SingleTargetLoadBalancingPolicy::new(NodeAddress(addr), None))
     }
 
-    async fn insert_one(&self, cat_breed: CatBreedDto, options: QueryOptions) -> Result<()> {
+    async fn insert_one(&self, cat_breed: &CatBreedDto, options: QueryOptions) -> Result<()> {
         let mut ps = self.prepared_insert.clone();
         let load_balance_policy = self.handle_node_option(options.node);
         ps.set_load_balancing_policy(load_balance_policy);
@@ -85,7 +85,7 @@ impl Service {
 
     pub async fn insert_many(
         &self,
-        cat_breeds: Vec<CatBreedDto>,
+        cat_breeds: &Vec<CatBreedDto>,
         options: QueryOptions,
     ) -> Result<()> {
         if cat_breeds.is_empty() {
@@ -98,7 +98,7 @@ impl Service {
         let load_balance_policy = self.handle_node_option(options.node);
         batch.set_load_balancing_policy(load_balance_policy);
 
-        for _ in &cat_breeds {
+        for _ in cat_breeds {
             batch.append_statement(self.prepared_insert.clone());
         }
 
@@ -109,7 +109,7 @@ impl Service {
 
     pub async fn insert(
         &self,
-        payload: OneOrMany<CatBreedDto>,
+        payload: &OneOrMany<CatBreedDto>,
         options: QueryOptions,
     ) -> Result<()> {
         self.handle_debug_option(&options.debug, &self.history_collector);

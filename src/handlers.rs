@@ -13,7 +13,7 @@ pub async fn insert_handler(
     Query(options): Query<QueryOptions>,
     Json(payload): Json<OneOrMany<CatBreedDto>>,
 ) -> impl IntoResponse {
-    match service.insert(payload, options).await {
+    match service.insert(&payload, options).await {
         Ok(_) => (StatusCode::CREATED, "Inserted successfully").into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
