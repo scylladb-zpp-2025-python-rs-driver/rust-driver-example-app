@@ -1,90 +1,38 @@
-use scylla::deserialize::DeserializationError;
-use scylla::deserialize::row::{ColumnIterator, DeserializeRow};
-use scylla::errors::{SerializationError, TypeCheckError};
-use scylla::frame::response::result::ColumnSpec;
-use scylla::serialize::row::{RowSerializationContext, SerializeRow};
-use scylla::serialize::writers::RowWriter;
-use scylla::{DeserializeRow, SerializeRow};
+use scylla::{DeserializeRow, DeserializeValue, SerializeRow, SerializeValue};
 use serde::{Deserialize, Serialize};
+use std::fmt::Display;
 use uuid::Uuid;
 
-#[derive(Debug)]
-pub struct RegisteredNumberParseError(String);
-
-impl std::fmt::Display for RegisteredNumberParseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Failed to parse registered number: {}", self.0)
-    }
-}
-
-impl std::error::Error for RegisteredNumberParseError {}
-
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Serialize, DeserializeValue, SerializeValue, DeserializeRow, SerializeRow)]
 pub struct RegisteredNumber {
-    pub country_id: u32,
-    pub local_number: u32,
+    pub country_id: i32,
+    pub local_number: i32,
 }
 
-impl RegisteredNumber {
-    fn as_string(&self) -> String {
-        format!("{}-{}", self.country_id, self.local_number)
-    }
-
-    fn from_str(s: &str) -> Result<Self, RegisteredNumberParseError> {
-        let parts: Vec<&str> = s.split('-').collect();
-        if parts.len() != 2 {
-            return Err(RegisteredNumberParseError("Invalid format".to_string()));
-        }
-        let country_id: u32 = parts[0]
-            .parse()
-            .map_err(|_| RegisteredNumberParseError("Invalid country ID".to_string()))?;
-        let local_number: u32 = parts[1]
-            .parse()
-            .map_err(|_| RegisteredNumberParseError("Invalid local number".to_string()))?;
-        Ok(RegisteredNumber {
-            country_id,
-            local_number,
-        })
+impl Display for RegisteredNumber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "RegisteredNumber {{ country_id: {}, local_number: {} }}",
+            self.country_id, self.local_number
+        )
     }
 }
 
+#[derive(Debug, Serialize, DeserializeRow, SerializeRow)]
 pub struct Cat {
     pub id: Uuid,
     pub name: String,
     pub registered_number: RegisteredNumber,
 }
 
-impl SerializeRow for Cat {
-    fn serialize(
-        &self,
-        ctx: &RowSerializationContext<'_>,
-        writer: &mut RowWriter<'_>,
-    ) -> Result<(), SerializationError> {
-        let registered_number = &self.registered_number.as_string();
-        (&self.id, &self.name, registered_number).serialize(ctx, writer)
-    }
-    fn is_empty(&self) -> bool {
-        false
-    }
-}
-
-impl<'frame, 'metadata> DeserializeRow<'frame, 'metadata> for Cat {
-    fn type_check(specs: &[ColumnSpec<'_>]) -> Result<(), TypeCheckError> {
-        <(Uuid, String, String) as DeserializeRow<'_, '_>>::type_check(specs)
-    }
-
-    fn deserialize(row: ColumnIterator<'frame, 'metadata>) -> Result<Self, DeserializationError> {
-        let (id, name, registered_number_str): (Uuid, String, String) =
-            <(Uuid, String, String) as DeserializeRow<'frame, 'metadata>>::deserialize(row)?;
-
-        let registered_number = RegisteredNumber::from_str(&registered_number_str)
-            .map_err(DeserializationError::new)?;
-
-        Ok(Cat {
-            id,
-            name,
-            registered_number,
-        })
+impl Display for Cat {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Cat {{ id: {}, name: {}, registered_number: {} }}",
+            self.id, self.name, self.registered_number
+        )
     }
 }
 
@@ -118,7 +66,6 @@ impl From<CatBreed> for CatBreedDto {
 
 #[derive(Debug, Deserialize)]
 pub struct QueryOptions {
-    pub page: Option<usize>,
     pub debug: Option<bool>,
     pub node: Option<String>,
 }
