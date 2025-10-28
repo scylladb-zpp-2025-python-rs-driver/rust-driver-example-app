@@ -2,6 +2,7 @@ mod errors;
 mod handlers;
 mod models;
 mod service;
+mod traits;
 
 use anyhow::Result;
 use axum::{Router, routing::get, routing::post};

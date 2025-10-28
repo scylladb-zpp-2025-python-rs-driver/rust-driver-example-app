@@ -13,7 +13,7 @@ pub async fn insert_handler(
     Query(options): Query<QueryOptions>,
     Json(payload): Json<OneOrMany<CatBreedDto>>,
 ) -> impl IntoResponse {
-    match service.insert(payload, options).await {
+    match service.insert(&payload, options).await {
         Ok(_) => (StatusCode::CREATED, "Inserted successfully").into_response(),
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
@@ -47,7 +47,7 @@ pub async fn select_all_handler(
     match service.select_all(options).await {
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
 
-        Ok(rows_stream) => {
+        Ok((rows_stream, history)) => {
             let body_stream = rows_stream
                 .take_while(|row_res| futures::future::ready(row_res.is_ok()))
                 .map(|row_res| {
@@ -56,6 +56,13 @@ pub async fn select_all_handler(
                     let json = serde_json::to_string(&dto).unwrap();
                     Ok::<Bytes, std::io::Error>(Bytes::from(json + "\n"))
                 });
+
+            let tail = futures::stream::once(async move {
+                service.show_history(&history);
+                Ok::<Bytes, std::io::Error>(Bytes::new())
+            });
+
+            let body_stream = body_stream.chain(tail);
 
             Response::builder()
                 .status(StatusCode::OK)
