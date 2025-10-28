@@ -1,5 +1,5 @@
 use crate::models::{
-    Cat, CatBreed, CatBreedDto, ColumnInfoDto, IndexInfoDto, OneOrMany, QueryOptions,
+    Cat, CatBreed, CatBreedDto, ColumnInfoDto, OneOrMany, QueryOptions,
     TableMetadataDto, TableSelector,
 };
 use anyhow::{Ok, Result};
@@ -13,14 +13,14 @@ use scylla::response::PagingState;
 use scylla::statement::Statement;
 use scylla::statement::batch::Batch;
 use scylla::statement::prepared::PreparedStatement;
+use scylla::cluster::metadata::ColumnKind;
 use std::fmt::Write;
 use std::net::SocketAddr;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 // For now we are using anyhow result but in future we should implement custom errors, for the users
 use crate::traits::Configurable;
-use futures_util::StreamExt;
-use std::collections::HashMap;
+// use futures_util::StreamExt;
 
 pub struct Service {
     session: Session,
@@ -198,100 +198,46 @@ impl Service {
     pub async fn table_metadata(
         &self,
         selector: TableSelector,
-        options: QueryOptions,
+        _options: QueryOptions,
     ) -> Result<TableMetadataDto> {
-        let mut ps_columns: PreparedStatement = self
-            .session
-            .prepare(
-                "SELECT column_name, kind, position, type, clustering_order \
-                FROM system_schema.columns \
-                WHERE keyspace_name = ? AND table_name = ?",
-            )
-            .await?;
-        self.handle_node_option(options.node.clone(), &mut ps_columns);
+        // Refresh metadata to get the latest schema information
+        self.session.refresh_metadata().await?;
 
-        let mut ps_indexes: PreparedStatement = self
-            .session
-            .prepare(
-                "SELECT index_name, kind, options \
-                FROM system_schema.indexes \
-                WHERE keyspace_name = ? AND table_name = ?",
-            )
-            .await?;
-        self.handle_node_option(options.node.clone(), &mut ps_indexes);
+        let cluster = self.session.get_cluster_state();
 
-        let mut cols_stream = self
-            .session
-            .execute_iter(
-                ps_columns,
-                (selector.keyspace.as_str(), selector.table.as_str()),
-            )
-            .await?
-            .rows_stream::<(String, String, Option<i32>, String, Option<String>)>()?;
+        let ks = cluster.keyspaces_iter()
+            .find(|(name, _)| *name == selector.keyspace)
+            .map(|(_, info)| info)
+            .ok_or_else(|| anyhow::anyhow!(format!("Keyspace not found: {}", selector.keyspace)))?;
 
-        let mut columns: Vec<ColumnInfoDto> = Vec::new();
-        let mut partition_key: Vec<(i32, String)> = Vec::new();
-        let mut clustering_key: Vec<(i32, String, String)> = Vec::new(); // (pos, name, order)
+        let tbl = ks.tables.get(&selector.table)
+            .ok_or_else(|| anyhow::anyhow!(format!("Table not found: {}.{}", selector.keyspace, selector.table)))?;
 
-        while let Some(next_row_res) = cols_stream.next().await {
-            let (name, kind, position, r#type, clustering_order) = next_row_res?;
 
-            if kind == "partition_key" {
-                let pos = position.unwrap_or(0);
-                partition_key.push((pos, name.clone()));
-            } else if kind == "clustering" {
-                let pos = position.unwrap_or(0);
-                let ord = clustering_order
-                    .clone()
-                    .unwrap_or_else(|| "asc".to_string());
-                clustering_key.push((pos, name.clone(), ord));
-            }
+        let mut columns: Vec<ColumnInfoDto> = Vec::with_capacity(tbl.columns.len());
+        for (name, col) in &tbl.columns {
+            let kind = match col.kind {
+                ColumnKind::PartitionKey => "partition_key",
+                ColumnKind::Clustering   => "clustering",
+                ColumnKind::Regular      => "regular",
+                ColumnKind::Static       => "static",
+                _ => "unknown",
+            }.to_string();
+
+            // Converting to string manually, because to_string() is not implemented for ColumnType
+            let type_str = format!("{:?}", col.typ);
 
             columns.push(ColumnInfoDto {
-                name,
+                name: name.clone(),
+                r#type: type_str,
                 kind,
-                position,
-                r#type,
-                clustering_order,
             });
-        }
-
-        // Sort partition_key and clustering_key by position
-        partition_key.sort_by_key(|(pos, _)| *pos);
-        clustering_key.sort_by_key(|(pos, _, _)| *pos);
-
-        let partition_key: Vec<String> = partition_key.into_iter().map(|(_, n)| n).collect();
-        let clustering_key_names: Vec<String> =
-            clustering_key.iter().map(|(_, n, _)| n.clone()).collect();
-        let clustering_order: Vec<String> = clustering_key.into_iter().map(|(_, _, o)| o).collect();
-
-        let mut idx_stream = self
-            .session
-            .execute_iter(
-                ps_indexes,
-                (selector.keyspace.as_str(), selector.table.as_str()),
-            )
-            .await?
-            .rows_stream::<(String, String, HashMap<String, String>)>()?;
-
-        let mut indexes: Vec<IndexInfoDto> = Vec::new();
-        while let Some(next_row_res) = idx_stream.next().await {
-            let (index_name, kind, options) = next_row_res?;
-            indexes.push(IndexInfoDto {
-                index_name,
-                kind,
-                options,
-            });
-        }
+    }
 
         Ok(TableMetadataDto {
             keyspace: selector.keyspace,
             table: selector.table,
             columns,
-            partition_key,
-            clustering_key: clustering_key_names,
-            clustering_order,
-            indexes,
         })
     }
 }
