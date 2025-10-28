@@ -179,27 +179,6 @@ impl Service {
         Ok(cats)
     }
 
-    // In case it's ok to store everything in one vector.
-    // pub async fn select_all(&self, options: QueryOptions) -> Result<Vec<CatBreedDto>> {
-    //     let mut prepared = self.prepared_select.clone();
-    //     self.handle_debug_option(&options.debug, &self.history_collector);
-    //     prepared.set_load_balancing_policy(self.handle_node_option(options.node));
-    //
-    //     let mut rows_stream = self
-    //         .session
-    //         .execute_iter(prepared, &[])
-    //         .await?
-    //         .rows_stream::<CatBreed>()?;
-    //
-    //     let mut result: Vec<CatBreedDto> = Vec::new();
-    //     while let Some(next_row_res) = rows_stream.next().await {
-    //         let c: CatBreed = next_row_res?;
-    //         result.push(c.into());
-    //     }
-    //
-    //     Ok(result)
-    // }
-
     pub async fn select_all(
         &self,
         options: QueryOptions,
