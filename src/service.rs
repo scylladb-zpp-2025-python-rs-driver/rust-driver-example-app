@@ -1,87 +1,102 @@
 use crate::models::{
-    Cat, CatBreed, CatBreedDto, ColumnInfoDto, IndexInfoDto, OneOrMany, QueryOptions,
+    Cat, CatBreed, CatBreedDto, ColumnInfoDto, OneOrMany, QueryOptions,
     TableMetadataDto, TableSelector,
 };
 use anyhow::{Ok, Result};
 use scylla::client::session::Session;
-use scylla::observability::history::{HistoryCollector};
+use scylla::observability::history::HistoryCollector;
 use scylla::policies::load_balancing::NodeIdentifier::NodeAddress;
 
 use scylla::client::pager::TypedRowStream;
-use scylla::policies::load_balancing::{LoadBalancingPolicy, SingleTargetLoadBalancingPolicy};
+use scylla::policies::load_balancing::SingleTargetLoadBalancingPolicy;
 use scylla::response::PagingState;
 use scylla::statement::Statement;
 use scylla::statement::batch::Batch;
 use scylla::statement::prepared::PreparedStatement;
+use scylla::cluster::metadata::ColumnKind;
+use std::fmt::Write;
 use std::net::SocketAddr;
 use std::ops::ControlFlow;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 // For now we are using anyhow result but in future we should implement custom errors, for the users
-use futures_util::StreamExt;
-use std::collections::HashMap;
+use crate::traits::Configurable;
+// use futures_util::StreamExt;
 
 pub struct Service {
     session: Session,
     prepared_insert: PreparedStatement,
     prepared_read: PreparedStatement,
     prepared_select: PreparedStatement,
-    history_collector: Arc<HistoryCollector>,
+    paging_state: Mutex<Option<Arc<[u8]>>>,
 }
+
 impl Service {
     pub async fn new(session: Session) -> Result<Self> {
-        let history_collector = Arc::new(HistoryCollector::new());
-
-        let mut prepared_insert = session
+        let prepared_insert = session
             .prepare("INSERT INTO cat_ks.cat_breed (id, name, size) VALUES (uuid(), ?, ?)")
             .await?;
 
-        prepared_insert.set_history_listener(history_collector.clone());
-
-        let mut prepared_read = session
+        let prepared_read = session
             .prepare(Statement::new("SELECT * FROM cat_ks.cat").with_page_size(3))
             .await?;
-
-        prepared_read.set_history_listener(history_collector.clone());
 
         let mut prepared_select = session.prepare("SELECT * FROM cat_ks.cat_breed").await?;
 
         prepared_select.set_is_idempotent(true);
-        prepared_select.set_history_listener(history_collector.clone());
 
         Ok(Service {
             session,
             prepared_insert,
             prepared_read,
             prepared_select,
-            history_collector,
+            paging_state: Mutex::new(None),
         })
     }
 
-    fn handle_debug_option(&self, debug: &Option<bool>, history_collector: &HistoryCollector) {
-        if debug.unwrap_or(false) {
+    pub fn show_history(&self, history: &Option<Arc<HistoryCollector>>) {
+        if let Some(history_collector) = history {
             let structured_history = history_collector.clone_structured_history();
             println!("Query history: {}", structured_history)
         }
     }
 
-    fn handle_node_option(&self, node: Option<String>) -> Option<Arc<dyn LoadBalancingPolicy>> {
-        node.and_then(|node_str| node_str.parse::<SocketAddr>().ok())
-            .map(|addr| SingleTargetLoadBalancingPolicy::new(NodeAddress(addr), None))
+    fn set_history_collector<T: Configurable>(
+        &self,
+        debug: &Option<bool>,
+        statement: &mut T,
+    ) -> Option<Arc<HistoryCollector>> {
+        match debug {
+            Some(true) => {
+                let history_collector = Arc::new(HistoryCollector::new());
+                statement.set_history(history_collector.clone());
+                Some(history_collector)
+            }
+            _ => None,
+        }
     }
 
-    async fn insert_one(&self, cat_breed: CatBreedDto, options: QueryOptions) -> Result<()> {
+    fn handle_node_option<T: Configurable>(&self, node: Option<String>, statement: &mut T) {
+        let policy = node
+            .and_then(|node_str| node_str.parse::<SocketAddr>().ok())
+            .map(|addr| SingleTargetLoadBalancingPolicy::new(NodeAddress(addr), None));
+        statement.set_load_balancing(policy);
+    }
+
+    async fn insert_one(&self, cat_breed: &CatBreedDto, options: QueryOptions) -> Result<()> {
         let mut ps = self.prepared_insert.clone();
-        let load_balance_policy = self.handle_node_option(options.node);
-        ps.set_load_balancing_policy(load_balance_policy);
+        let history_collector = self.set_history_collector(&options.debug, &mut ps);
+        self.handle_node_option(options.node, &mut ps);
 
         self.session.execute_unpaged(&ps, cat_breed).await?;
+
+        self.show_history(&history_collector);
 
         Ok(())
     }
 
     pub async fn insert_many(
         &self,
-        cat_breeds: Vec<CatBreedDto>,
+        cat_breeds: &Vec<CatBreedDto>,
         options: QueryOptions,
     ) -> Result<()> {
         if cat_breeds.is_empty() {
@@ -89,27 +104,25 @@ impl Service {
         }
 
         let mut batch: Batch = Default::default();
-        batch.set_history_listener(self.history_collector.clone());
+        let history_collector = self.set_history_collector(&options.debug, &mut batch);
+        self.handle_node_option(options.node, &mut batch);
 
-        let load_balance_policy = self.handle_node_option(options.node);
-        batch.set_load_balancing_policy(load_balance_policy);
-
-        for _ in &cat_breeds {
+        for _ in cat_breeds {
             batch.append_statement(self.prepared_insert.clone());
         }
 
         self.session.batch(&batch, cat_breeds).await?;
+
+        self.show_history(&history_collector);
 
         Ok(())
     }
 
     pub async fn insert(
         &self,
-        payload: OneOrMany<CatBreedDto>,
+        payload: &OneOrMany<CatBreedDto>,
         options: QueryOptions,
     ) -> Result<()> {
-        self.handle_debug_option(&options.debug, &self.history_collector);
-
         match payload {
             OneOrMany::One(cat_breed) => self.insert_one(cat_breed, options).await?,
             OneOrMany::Many(cat_breeds) => self.insert_many(cat_breeds, options).await?,
@@ -119,79 +132,59 @@ impl Service {
     }
 
     pub async fn read_page(&self, options: QueryOptions) -> Result<String> {
-        self.handle_debug_option(&options.debug, &self.history_collector);
         let mut ps = self.prepared_read.clone();
-        ps.set_load_balancing_policy(self.handle_node_option(options.node));
-        let mut paging_state = PagingState::start();
+        let history_collector = self.set_history_collector(&options.debug, &mut ps);
+        self.handle_node_option(options.node, &mut ps);
+        let current_paging_state = {
+            let guard = self.paging_state.lock().unwrap();
+            // Take Option<&Arc<[u8]>> from &Option<Arc<[u8]>> and clone it as cloning Arc is cheap
+            guard.as_ref().map(Arc::clone)
+        };
 
-        let mut page_idx = 0;
+        let paging_state = if let Some(paging_state_bytes) = current_paging_state {
+            PagingState::new_from_raw_bytes(paging_state_bytes)
+        } else {
+            PagingState::start()
+        };
 
-        let mut cats = Vec::new();
-        let page = options.page.unwrap_or(0);
-        loop {
-            let (res, paging_state_response) = self
-                .session
-                .execute_single_page(&ps, &[], paging_state)
-                .await?;
+        let (res, paging_state_response) = self
+            .session
+            .execute_single_page(&ps, &[], paging_state)
+            .await?;
 
-            if page_idx == page {
-                for row in res.into_rows_result()?.rows::<Cat>()? {
-                    let cat = row?;
-                    cats.push(cat);
-                }
-            }
-            match paging_state_response.into_paging_control_flow() {
-                ControlFlow::Break(()) => break,
-                ControlFlow::Continue(new_paging_state) => {
-                    paging_state = new_paging_state;
-                }
-            }
-            page_idx += 1;
+        let mut cats = String::new();
+        for row in res.into_rows_result()?.rows::<Cat>()? {
+            let cat = row?;
+            write!(cats, "{}", cat)?;
         }
+        {
+            let mut guard = self.paging_state.lock().unwrap();
+            *guard = match paging_state_response.into_paging_control_flow() {
+                ControlFlow::Continue(new_paging_state) => {
+                    match new_paging_state.as_bytes_slice() {
+                        Some(bytes) => Some(Arc::clone(bytes)),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
+
         if cats.is_empty() {
             return Err(anyhow::Error::msg("Page not found"));
         }
-        let mut result = String::new();
-        result.push_str(format!("Page: {}\n", page).as_str());
 
-        for cat in cats {
-            result.push_str(
-                format!(
-                    "name: '{}', country_id: '{}', local_number: '{}', \n",
-                    cat.name, cat.registered_number.country_id, cat.registered_number.local_number
-                )
-                .as_str(),
-            );
-        }
+        self.show_history(&history_collector);
 
-        // result.push_str(format!("All these cats together weigh: {}!!!\n", total).as_str());
-        Ok(result)
+        Ok(cats)
     }
 
-    // In case it's ok to store everything in one vector.
-    // pub async fn select_all(&self, options: QueryOptions) -> Result<Vec<CatBreedDto>> {
-    //     let mut prepared = self.prepared_select.clone();
-    //     self.handle_debug_option(&options.debug, &self.history_collector);
-    //     prepared.set_load_balancing_policy(self.handle_node_option(options.node));
-    //
-    //     let mut rows_stream = self
-    //         .session
-    //         .execute_iter(prepared, &[])
-    //         .await?
-    //         .rows_stream::<CatBreed>()?;
-    //
-    //     let mut result: Vec<CatBreedDto> = Vec::new();
-    //     while let Some(next_row_res) = rows_stream.next().await {
-    //         let c: CatBreed = next_row_res?;
-    //         result.push(c.into());
-    //     }
-    //
-    //     Ok(result)
-    // }
-
-    pub async fn select_all(&self, options: QueryOptions) -> Result<TypedRowStream<CatBreed>> {
-        let prepared = self.prepared_select.clone();
-        self.handle_debug_option(&options.debug, &self.history_collector);
+    pub async fn select_all(
+        &self,
+        options: QueryOptions,
+    ) -> Result<(TypedRowStream<CatBreed>, Option<Arc<HistoryCollector>>)> {
+        let mut prepared = self.prepared_select.clone();
+        let history_collector = self.set_history_collector(&options.debug, &mut prepared);
 
         let rows_stream = self
             .session
@@ -199,99 +192,45 @@ impl Service {
             .await?
             .rows_stream::<CatBreed>()?;
 
-        Ok(rows_stream)
+        Ok((rows_stream, history_collector))
     }
 
     pub async fn table_metadata(
         &self,
         selector: TableSelector,
-        options: QueryOptions,
+        _options: QueryOptions,
     ) -> Result<TableMetadataDto> {
-        self.handle_debug_option(&options.debug, &self.history_collector);
+        // Refresh metadata to get the latest schema information
+        self.session.refresh_metadata().await?;
 
-        let mut ps_columns: PreparedStatement = self
-            .session
-            .prepare(
-                "SELECT column_name, kind, position, type, clustering_order \
-                FROM system_schema.columns \
-                WHERE keyspace_name = ? AND table_name = ?",
-            )
-            .await?;
-        ps_columns.set_history_listener(self.history_collector.clone());
-        ps_columns.set_load_balancing_policy(self.handle_node_option(options.node.clone()));
+        let cluster = self.session.get_cluster_state();
 
-        let mut ps_indexes: PreparedStatement = self
-            .session
-            .prepare(
-                "SELECT index_name, kind, options \
-                FROM system_schema.indexes \
-                WHERE keyspace_name = ? AND table_name = ?",
-            )
-            .await?;
-        ps_indexes.set_history_listener(self.history_collector.clone());
-        ps_indexes.set_load_balancing_policy(self.handle_node_option(options.node.clone()));
+        let ks = cluster.keyspaces_iter()
+            .find(|(name, _)| *name == selector.keyspace)
+            .map(|(_, info)| info)
+            .ok_or_else(|| anyhow::anyhow!(format!("Keyspace not found: {}", selector.keyspace)))?;
 
-        let mut cols_stream = self
-            .session
-            .execute_iter(
-                ps_columns,
-                (selector.keyspace.as_str(), selector.table.as_str()),
-            )
-            .await?
-            .rows_stream::<(String, String, Option<i32>, String, Option<String>)>()?;
+        let tbl = ks.tables.get(&selector.table)
+            .ok_or_else(|| anyhow::anyhow!(format!("Table not found: {}.{}", selector.keyspace, selector.table)))?;
 
-        let mut columns: Vec<ColumnInfoDto> = Vec::new();
-        let mut partition_key: Vec<(i32, String)> = Vec::new();
-        let mut clustering_key: Vec<(i32, String, String)> = Vec::new(); // (pos, name, order)
 
-        while let Some(next_row_res) = cols_stream.next().await {
-            let (name, kind, position, r#type, clustering_order) = next_row_res?;
+        let mut columns: Vec<ColumnInfoDto> = Vec::with_capacity(tbl.columns.len());
+        for (name, col) in &tbl.columns {
+            let kind = match col.kind {
+                ColumnKind::PartitionKey => "partition_key",
+                ColumnKind::Clustering   => "clustering",
+                ColumnKind::Regular      => "regular",
+                ColumnKind::Static       => "static",
+                _ => "unknown",
+            }.to_string();
 
-            if kind == "partition_key" {
-                let pos = position.unwrap_or(0);
-                partition_key.push((pos, name.clone()));
-            } else if kind == "clustering" {
-                let pos = position.unwrap_or(0);
-                let ord = clustering_order
-                    .clone()
-                    .unwrap_or_else(|| "asc".to_string());
-                clustering_key.push((pos, name.clone(), ord));
-            }
+            // Converting to string manually, because to_string() is not implemented for ColumnType
+            let type_str = format!("{:?}", col.typ);
 
             columns.push(ColumnInfoDto {
-                name,
+                name: name.clone(),
+                r#type: type_str,
                 kind,
-                position,
-                r#type,
-                clustering_order,
-            });
-        }
-
-        // Sort partition_key and clustering_key by position
-        partition_key.sort_by_key(|(pos, _)| *pos);
-        clustering_key.sort_by_key(|(pos, _, _)| *pos);
-
-        let partition_key: Vec<String> = partition_key.into_iter().map(|(_, n)| n).collect();
-        let clustering_key_names: Vec<String> =
-            clustering_key.iter().map(|(_, n, _)| n.clone()).collect();
-        let clustering_order: Vec<String> = clustering_key.into_iter().map(|(_, _, o)| o).collect();
-
-        let mut idx_stream = self
-            .session
-            .execute_iter(
-                ps_indexes,
-                (selector.keyspace.as_str(), selector.table.as_str()),
-            )
-            .await?
-            .rows_stream::<(String, String, HashMap<String, String>)>()?;
-
-        let mut indexes: Vec<IndexInfoDto> = Vec::new();
-        while let Some(next_row_res) = idx_stream.next().await {
-            let (index_name, kind, options) = next_row_res?;
-            indexes.push(IndexInfoDto {
-                index_name,
-                kind,
-                options,
             });
         }
 
@@ -299,10 +238,6 @@ impl Service {
             keyspace: selector.keyspace,
             table: selector.table,
             columns,
-            partition_key,
-            clustering_key: clustering_key_names,
-            clustering_order,
-            indexes,
         })
     }
 }
