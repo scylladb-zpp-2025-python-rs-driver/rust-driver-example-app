@@ -232,7 +232,7 @@ impl Service {
                 r#type: type_str,
                 kind,
             });
-    }
+        }
 
         Ok(TableMetadataDto {
             keyspace: selector.keyspace,
